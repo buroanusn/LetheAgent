@@ -1,5 +1,3 @@
-from pydantic import BaseModel
+from .models import LetheConfig
 
-
-class LetheConfig(BaseModel):
-    pass
+__all__ = ["LetheConfig"]
