@@ -101,19 +101,32 @@ class SQLiteStore:
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def fts_search(self, user_id: str, keywords: list[str], n: int = 20) -> list[str]:
+    def fts_search(self, user_id: str, keywords: list[str], n: int = 20, min_score: float = -10.0) -> list[tuple[str, float]]:
+        """FTS5 search with BM25 relevance scoring.
+
+        Returns list of (memory_id, bm25_score) tuples, filtered by min_score.
+        bm25() returns negative values (lower = more relevant), so min_score should be negative.
+        """
         if not keywords:
             return []
         processed = [self._tokenize_cjk(kw) for kw in keywords]
         query = " OR ".join(processed)
         rows = self._conn.execute(
-            """SELECT m.memory_id FROM memories m
-               JOIN memories_fts f ON m.rowid = f.rowid
-               WHERE memories_fts MATCH ? AND m.user_id = ? AND m.status = 'active'
-               LIMIT ?""",
-            (query, user_id, n),
+            """SELECT * FROM (
+                SELECT m.memory_id, bm25(memories_fts) as score
+                FROM memories m
+                JOIN memories_fts f ON m.rowid = f.rowid
+                WHERE memories_fts MATCH ? AND m.user_id = ? AND m.status = 'active'
+            ) WHERE score >= ?
+            ORDER BY score DESC
+            LIMIT ?""",
+            (query, user_id, min_score, n),
         ).fetchall()
-        return [r["memory_id"] for r in rows]
+        return [(r["memory_id"], r["score"]) for r in rows]
+
+    def fts_search_ids(self, user_id: str, keywords: list[str], n: int = 20, min_score: float = -10.0) -> list[str]:
+        """FTS5 search returning only memory_ids (backward compatible)."""
+        return [mid for mid, _ in self.fts_search(user_id, keywords, n, min_score)]
 
     def record_access(self, memory_id: str, strength_boost: float = 0.0):
         cur = self._conn.cursor()

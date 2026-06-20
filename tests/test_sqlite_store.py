@@ -28,8 +28,9 @@ def test_fts_search(store):
     store.upsert_memory("m1", "u1", "客户张三的预算为15万", 0.8, 0.8, "active")
     store.upsert_memory("m2", "u1", "项目Alpha合同已签署", 0.6, 0.6, "active")
     results = store.fts_search("u1", ["张三", "预算"])
-    assert "m1" in results
-    assert "m2" not in results
+    result_ids = [mid for mid, _ in results]
+    assert "m1" in result_ids
+    assert "m2" not in result_ids
 
 
 def test_batch_get_memories(store):

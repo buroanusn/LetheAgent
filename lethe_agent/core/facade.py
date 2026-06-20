@@ -25,10 +25,7 @@ class LetheAgent:
         self.chroma = ChromaStore(persist_dir=chroma_dir)
 
         if llm is None:
-            self.llm = LLMAdapter(
-                model=f"openai/{self.config.llm_provider}",
-                api_key=self.config.llm_api_key,
-            )
+            self.llm = LLMAdapter.from_env()
         else:
             self.llm = llm
 
@@ -71,15 +68,14 @@ class LetheAgent:
         messages = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
+        else:
+            messages.append({
+                "role": "system",
+                "content": "你是LetheAgent，一个拥有持久记忆的AI助手。根据提供的记忆上下文回答用户问题。如果记忆中没有相关信息，坦诚说明。",
+            })
         messages.append({"role": "user", "content": f"相关记忆:\n{context}\n\n用户问题: {user_message}"})
 
-        import litellm
-        response = await litellm.acompletion(
-            model=self.llm.model,
-            api_key=self.llm.api_key,
-            messages=messages,
-        )
-        return response.choices[0].message.content
+        return await self.llm.chat(messages)
 
     def forget(self, context_query: str):
         self.lethe.compassionate_forget(self.user_id, context_query)

@@ -8,43 +8,51 @@ from lethe_agent.store.sqlite_store import SQLiteStore
 
 
 class AnamnesisRetriever:
-    def __init__(self, sqlite: SQLiteStore, chroma: ChromaStore, embedder):
+    def __init__(self, sqlite: SQLiteStore, chroma: ChromaStore, embedder, fts_min_score: float = -5.0):
         self.sqlite = sqlite
         self.chroma = chroma
         self.embedder = embedder
+        self.fts_min_score = fts_min_score
 
     def retrieve(
         self, query: str, user_id: str, top_k: int = 5
     ) -> list[MemoryCard]:
         query_embedding = self.embedder.embed(query)
-        keywords = query.split()
+        keywords = [w for w in query if w.strip()]
 
-        semantic_results = self.chroma.query(user_id, query_embedding, n=50)
-        keyword_ids = self.sqlite.fts_search(user_id, keywords, n=20)
+        semantic_results = self.chroma.query(user_id, query_embedding, n=top_k * 4)
 
-        candidate_ids = list(set(
-            [r["memory_id"] for r in semantic_results] + keyword_ids
-        ))
+        fts_ids_only = set()
+        meaningful_keywords = [w for w in keywords if len(w) >= 2]
+        if meaningful_keywords and len(query) >= 3:
+            fts_results = self.sqlite.fts_search(user_id, meaningful_keywords, n=top_k * 2, min_score=self.fts_min_score)
+            fts_ids_only = set(mid for mid, _ in fts_results)
 
-        if not candidate_ids:
+        sem_ids = set(r["memory_id"] for r in semantic_results)
+        fts_only = fts_ids_only - sem_ids
+
+        all_ids = list(sem_ids | fts_only)
+        if not all_ids:
             return []
 
-        candidates = self.sqlite.get_memories_batch(candidate_ids)
-        semantic_map = {r["memory_id"]: r for r in semantic_results}
+        candidates = self.sqlite.get_memories_batch(all_ids)
+        sem_map = {r["memory_id"]: r for r in semantic_results}
 
         for mem in candidates:
-            sem = semantic_map.get(mem["memory_id"], {})
+            mid = mem["memory_id"]
+            sem = sem_map.get(mid, {})
             distance = sem.get("distance", 1.0)
             semantic_score = max(0.0, 1.0 - distance)
 
-            last_accessed = mem.get("last_accessed_at", "")
-            if last_accessed:
-                days_since = (datetime.utcnow() - datetime.fromisoformat(last_accessed)).days
-            else:
-                days_since = 0
-            access_bonus = 1.0 / (1.0 + max(days_since, 0))
+            in_semantic = mid in sem_map
+            in_fts = mid in fts_only
 
-            mem["_final_score"] = semantic_score * (mem["strength"] * 0.7 + access_bonus * 0.3)
+            if in_semantic:
+                mem["_final_score"] = semantic_score * (mem["strength"] * 0.7 + 1.0 * 0.3)
+            elif in_fts:
+                mem["_final_score"] = 0.3 * (mem["strength"] * 0.7 + 1.0 * 0.3)
+            else:
+                mem["_final_score"] = 0.0
 
         candidates.sort(key=lambda m: m["_final_score"], reverse=True)
         top = candidates[:top_k]

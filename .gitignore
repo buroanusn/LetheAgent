@@ -1,8 +1,11 @@
+lethe_data/
+demo_data/
+models_cache/
+.env
 __pycache__/
 *.pyc
-*.pyo
+.pytest_cache/
 *.egg-info/
 dist/
 build/
-.lethe_data/
-.env
+.venv/
